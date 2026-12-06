@@ -85,14 +85,25 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
 @router.post("/{module}", response_model=ActionResult)
 def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
-    entry, missing = service.create_entry(payload.values)
+    entry, missing = service.create_entry(payload.values, payload)
     if missing:
         return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
-    return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
+    message = service.creation_message(entry) if entry is not None else f"{service.ENTITY}已登记"
+    return ActionResult(ok=True, message=message, entry=entry)
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
-    return ActionResult(ok=entry is not None, message=message, entry=entry)
+    entry, message = service.run_action(entry_id, payload.action.strip(), payload)
+    receipt = None
+    if isinstance(entry, dict):
+        migration = entry.get("migration") or {}
+        receipt = migration.get("receipt")
+    return ActionResult(
+        ok=entry is not None,
+        message=message,
+        entry=entry,
+        receipt=receipt,
+        migration_receipt=receipt,
+    )

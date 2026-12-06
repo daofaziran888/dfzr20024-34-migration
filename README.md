@@ -77,3 +77,48 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 编目引用迁移（旧馆藏编号文本 → 稳定古籍引用）
+
+编目模块的引用契约分两版并存，迁移采用**只增不毁、证据核对、回执可查、逐条续办**：
+
+- 旧契约（v1）：编目条目只保存 `古籍编号` 文本（馆藏编号）。旧登记窗/旧客户端继续
+  `POST /api/catalog` 提交原编号时照常建档，响应 `entry.compatibility_receipt`
+  给出可读的「旧登记窗兼容回执」，原编号、分类号、主题词全部原样保留。
+- 新契约（v2）：稳定引用指向古籍登记的不可变记录主键（`book://{book_id}` /
+  `BOOK-{id}`）。新客户端在 `values` 里带 `稳定引用`（或 `book_id`）提交时，
+  服务端当场核对古籍身份与随附编号链路；身份不存在或不一致一律拒绝建档。
+- 存量迁移：`POST /api/catalog/{id}/citation-migration`（别名
+  `/api/catalog/{id}/migrate`、`/api/catalog-migration/entries/{id}/migrate`，
+  也可用通用动作 `POST /api/catalog/{id}/actions` 且 `action="迁移实物引用"`）。
+  返回 `receipt`（编目引用迁移回执，含 `receipt_no`、核实状态、命中的稳定古籍、
+  先行办理判定）。核对依据可以是原书登记回执 `evidence.registration_receipt_no`、
+  馆员指定 `evidence.book_id`，或唯一且无受理中变更冲突的编号匹配。
+  多候选、受理中的编号迁移冲突、映射缺失时只签发 `pending_verification` /
+  `conflict` / `unresolved` 回执，**绝不自动猜测绑定**。
+- 冲突裁决：登记端 `POST /api/book/{book_id}/number-change` 受理编号更换，
+  `POST /api/book-number-changes/{change_no}/confirm` 确认并把古籍当前编号
+  切换为新号、旧号进入 `number_aliases`；馆员用
+  `POST /api/catalog/{id}/migration/verify` 凭回执或指定古籍记录完成绑定。
+  已核实回执的条目可用动作 `按迁移回执确认`（或
+  `POST /api/catalog/{id}/actions`）完成编目审核；无可靠身份的条目仍保留在
+  迁移看板的 `actionable_items` 中，常规 `提交确认 / 提交编目条目` 审核不中断。
+- 原申请台账：`POST /api/catalog-migration/applications` 登记含多条目的原申请
+  （`scope` 始终记录每条的原编号与分类号，`allow_partial_confirmation` 默认
+  允许确证条目先办理）；`GET /api/catalog-migration/applications/{no}` 查看
+  逐条状态与 `early_confirmation` 判定；
+  `POST /api/catalog-migration/applications/{no}/process` 中断后按原申请续办；
+  `POST /api/catalog-migration/legacy-submissions` 供旧窗口一次提交同册多条目。
+- 核对与看板：`GET /api/catalog-migration/board`（别名 `/api/catalog/migration/board`）
+  汇总迁移计数、存量编号依赖核对与可办理事项；
+  `GET /api/catalog-migration/identity?collection_no=&receipt_no=` 提供登记侧
+  可核对身份；`GET /api/catalog-migration/receipts/{receipt_no}` 回查回执。
+- 幂等与持久化：同一 `idempotency_key` 或同一确认申请的同一 `(申请号, item_no)`
+  不会生成两份编目记录；迁移状态、回执与申请台账保存在 SQLite 内部集合
+  `_mig:catalog_receipts`、`_mig:catalog_applications`、`_mig:number_changes`
+  （不计入 20 个业务模块计数），每个条目/行项独立提交，进程重启或客户端回滚后
+  原编号与分类信息不丢、未完成项可继续处理，且不会跨古籍误绑定。
+
+前端在编目工作台提供「引用迁移台账」按钮与每行「迁移实物引用」入口，
+弹窗中可填登记回执/古籍 ID 完成核对并展示回执。
+

@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from app.services.base import BaseModuleService
+from app.services.registry import registry
 from app.store import store
 
 
@@ -49,9 +50,22 @@ class BookService(BaseModuleService):
             "total": len(rows),
             "confirmed": len(confirmed),
             "items": [{"id": r["id"], "馆藏编号": r.get("馆藏编号"),
-                        "书名": r.get("书名"), "版本年代": r.get("版本年代")}
+                        "书名": r.get("书名"), "版本年代": r.get("版本年代"),
+                        "登记回执编号": r.get("登记回执编号")}
                       for r in confirmed[:20]],
         }
+
+    def _run_action(self, entry_id: int, action: str, payload: Any = None) -> tuple[dict[str, Any] | None, str]:
+        entry, message = super()._run_action(entry_id, action, payload)
+        if entry is not None and action == "提交古籍" and entry.get("status") == "已确认":
+            operator = ""
+            if payload is not None:
+                operator = str(getattr(payload, "operator", None) or "").strip()
+            if not operator and isinstance(payload, dict):
+                operator = str(payload.get("operator") or "").strip()
+            receipt_no = registry.issue_receipt(entry, operator=operator or str(entry.get("登记员") or ""))
+            message = f"{message}；登记端已签发原书登记回执 {receipt_no}，可供编目引用迁移核对实物身份"
+        return entry, message
 
 
 def _validate_version_year(version_year: str) -> str | None:

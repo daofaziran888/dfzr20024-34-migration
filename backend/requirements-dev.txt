@@ -1,0 +1,4 @@
+# 运行后端测试所需的额外依赖（应用本身只依赖 requirements.txt）。
+# 现有 tests/test_business.py 通过 fastapi.testclient.TestClient 发请求，需要 httpx。
+pytest>=8
+httpx>=0.27
